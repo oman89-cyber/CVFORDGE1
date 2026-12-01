@@ -278,8 +278,18 @@ export async function extractWithGeminiAI(
 
     const preprocessingErrors: Array<{ targetPos: number; fileName: string; error: string }> = [];
 
+    const MAX_AI_FILE_SIZE = 5 * 1024 * 1024; // 5 MB backend single-file limit
+    const SUPPORTED_AI_BINARY_TYPES: Record<string, string> = {
+      '.pdf': 'application/pdf',
+      '.png': 'image/png',
+      '.jpeg': 'image/jpeg',
+      '.jpg': 'image/jpeg',
+      '.txt': 'text/plain',
+    };
+
     for (const [targetPos, file] of aiTargetFiles.entries()) {
-      const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+      const dotIdx = file.name.lastIndexOf('.');
+      const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : '';
       if (ext === '.docx') {
         try {
           onProgress?.(`Preparing Word document '${file.name}' for Gemini AI...`);
@@ -298,6 +308,9 @@ ${trimmed}
 === END DOCUMENT CONTENT ===`;
 
           const encoded = encodeTextToBase64(wrappedText);
+          if (encoded.size > MAX_AI_FILE_SIZE) {
+            throw new Error(`Extracted DOCX text (${(encoded.size / (1024 * 1024)).toFixed(1)} MB) exceeds the 5 MB AI limit.`);
+          }
           filePayloads.push({
             name: file.name,
             originalName: file.name,
@@ -322,6 +335,9 @@ ${trimmed}
           }
           const wrappedJson = `=== BEGIN JSON RESUME CONTENT ===\nOriginal document: ${file.name}\n\n${jsonText}\n=== END JSON RESUME CONTENT ===`;
           const encoded = encodeTextToBase64(wrappedJson);
+          if (encoded.size > MAX_AI_FILE_SIZE) {
+            throw new Error(`JSON payload (${(encoded.size / (1024 * 1024)).toFixed(1)} MB) exceeds the 5 MB AI limit.`);
+          }
           filePayloads.push({
             name: file.name,
             originalName: file.name,
@@ -338,12 +354,16 @@ ${trimmed}
             error: `JSON preprocessing error: ${msg}`,
           });
         }
-      } else {
-        const fileTypes: Record<string, string> = {
-          '.pdf': 'application/pdf', '.png': 'image/png', '.jpeg': 'image/jpeg',
-          '.jpg': 'image/jpeg', '.txt': 'text/plain',
-        };
-        const mimeType = fileTypes[ext] || file.type || 'application/octet-stream';
+      } else if (SUPPORTED_AI_BINARY_TYPES[ext]) {
+        if (file.size > MAX_AI_FILE_SIZE) {
+          preprocessingErrors.push({
+            targetPos,
+            fileName: file.name,
+            error: `File '${file.name}' is ${(file.size / (1024 * 1024)).toFixed(1)} MB, which exceeds the 5 MB AI single-file limit.`,
+          });
+          continue;
+        }
+        const mimeType = SUPPORTED_AI_BINARY_TYPES[ext];
         filePayloads.push({
           name: file.name,
           originalName: file.name,
@@ -351,6 +371,12 @@ ${trimmed}
           transportMimeType: mimeType,
           size: file.size,
           dataBase64: await fileToBase64(file),
+        });
+      } else {
+        preprocessingErrors.push({
+          targetPos,
+          fileName: file.name,
+          error: `Unsupported file format '${ext || 'unknown'}' for AI extraction. Supported formats: PDF, DOCX, JSON, TXT, JPG, JPEG, PNG.`,
         });
       }
     }
@@ -372,7 +398,11 @@ ${trimmed}
       headers['X-Firebase-AppCheck'] = options.appCheckToken;
     }
 
-    onProgress?.('Gemini AI is analyzing remaining documents...');
+    onProgress?.(
+      hybridLocalFirst && localMulti
+        ? 'Gemini AI is analyzing remaining documents...'
+        : 'Gemini AI is analyzing selected documents...'
+    );
     const response = await fetch(backendUrl, {
       method: 'POST',
       headers,
@@ -525,11 +555,12 @@ ${trimmed}
     return {
       success: meaningful,
       mode,
-      modelUsed: GEMINI_MODEL_ID,
+      modelUsed: meaningful ? GEMINI_MODEL_ID : undefined,
       cvData: finalCvData,
       provenance: data.provenance || {},
       warnings,
       processedDocuments,
+      error: meaningful ? undefined : (warnings.at(-1)?.message || 'No meaningful CV sections extracted.'),
     };
   } catch (aiError: unknown) {
     const errorMsg = aiError instanceof Error ? aiError.message : String(aiError);
@@ -552,7 +583,11 @@ ${trimmed}
       };
     }
 
-    onProgress?.(`AI service unreachable (${errorMsg.slice(0, 80)}...). Keeping local extraction results...`);
+    onProgress?.(
+      localMulti
+        ? `AI service unreachable (${errorMsg.slice(0, 80)}...). Keeping local extraction results...`
+        : `AI service unavailable (${errorMsg.slice(0, 80)}...). Falling back to local extraction engine...`
+    );
     if (localMulti) {
       return buildLocalResultFromMulti(localMulti, errorMsg);
     }
@@ -568,7 +603,7 @@ function buildLocalResultFromMulti(
   const warnings: ExtractionReviewWarning[] = [
     {
       message: `Extracted using Local Deterministic Engine (Fallback Reason: ${reason})`,
-      severity: 'info',
+      severity: reason.startsWith('User selected') ? 'info' : 'warning',
     },
     ...multiResult.consolidated.warnings.map((w) => ({
       field: w.field,

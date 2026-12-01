@@ -13,7 +13,8 @@
     "test:stage2c": "node --experimental-strip-types --loader ./scripts/ts-loader.mjs scripts/test-stage2c-suite.ts",
     "test:stage2a": "node --experimental-strip-types --loader ./scripts/ts-loader.mjs scripts/test-pdf-extraction.ts",
     "preview": "vite preview",
-    "test:import": "node --experimental-strip-types --loader ./scripts/ts-loader.mjs scripts/test-import-fidelity.ts"
+    "test:import": "node --experimental-strip-types --loader ./scripts/ts-loader.mjs scripts/test-import-fidelity.ts",
+    "test:v3": "node --experimental-strip-types --loader ./scripts/ts-loader.mjs scripts/test-v3-master-prompt.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

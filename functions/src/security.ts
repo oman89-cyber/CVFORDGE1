@@ -147,5 +147,9 @@ export function validateFileMagicBytes(
     return { valid: true };
   }
 
-  return { valid: true };
+  return {
+    valid: false,
+    error: `Unsupported file format '${ext || 'unknown'}' for '${fileName}'. Supported formats: PDF, PNG, JPEG, TXT, and text-converted DOCX/JSON.`,
+    statusCode: 400,
+  };
 }

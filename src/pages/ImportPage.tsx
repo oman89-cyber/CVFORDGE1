@@ -195,6 +195,7 @@ export const ImportPage: React.FC = () => {
     try {
       const result = await extractWithGeminiAI(files, {
         preferAI: useAIExtraction,
+        hybridLocalFirst: false,
         fileCategories,
         onProgress: setExtractingStatus,
       });
@@ -503,7 +504,7 @@ export const ImportPage: React.FC = () => {
                   aria-pressed={useAIExtraction}
                 >
                   <SparklesIcon size={16} />
-                  <span>Hybrid: Local + Gemini AI ({GEMINI_MODEL_ID})</span>
+                  <span>AI Understanding — Gemini AI ({GEMINI_MODEL_ID})</span>
                   <span className="cv-engine-pill-ai">Recommended</span>
                 </button>
                 <button
@@ -527,7 +528,9 @@ export const ImportPage: React.FC = () => {
                   <div className="cv-spinner" />
                   <div className="cv-import-loading-text">{extractingStatus}</div>
                   <div className="cv-import-loading-hint">
-                    {useAIExtraction ? 'Extracts locally first, then sends unresolved or complex documents to Gemini AI.' : 'Local extraction processes files in your browser.'}
+                    {useAIExtraction
+                      ? 'Sends all supported selected documents to Gemini AI for multimodal understanding (with local fallback if unavailable).'
+                      : 'Local extraction processes files in your browser.'}
                   </div>
                 </Card>
               ) : (
@@ -836,7 +839,15 @@ export const ImportPage: React.FC = () => {
                 <div className="cv-review-engine-banner cv-review-engine-banner--fallback">
                   <ShieldCheckIcon size={18} />
                   <span>
-                    Extracted with <strong>Local Deterministic Engine</strong> — Parsed directly in browser memory via PDF.js, Mammoth.js, and local OCR.
+                    {useAIExtraction ? (
+                      <>
+                        AI extraction unavailable — fell back to <strong>Local Deterministic Engine</strong> (parsed directly in browser memory via PDF.js, Mammoth.js, and local OCR).
+                      </>
+                    ) : (
+                      <>
+                        Extracted with <strong>Local Deterministic Engine</strong> — Parsed directly in browser memory via PDF.js, Mammoth.js, and local OCR.
+                      </>
+                    )}
                   </span>
                 </div>
               )}

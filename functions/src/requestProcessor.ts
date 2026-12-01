@@ -61,13 +61,15 @@ export async function processExtractionRequest(
 
   // 3. Parse incoming files from JSON payload
   const files: UploadedFilePayload[] = [];
-  const rejectedDocuments: Array<{ fileName: string; format: string; error: string; statusCode: number }> = [];
+  const acceptedInputIndices: number[] = [];
+  const rejectedDocuments: Array<{ inputIndex: number; fileName: string; format: string; error: string; statusCode: number }> = [];
   let totalPayloadBytes = 0;
 
   try {
     const bodyObj = (input.body && typeof input.body === 'object') ? input.body as { files?: unknown[] } : null;
     if (bodyObj && Array.isArray(bodyObj.files)) {
-      for (const rawFile of bodyObj.files) {
+      for (let inputIndex = 0; inputIndex < bodyObj.files.length; inputIndex++) {
+        const rawFile = bodyObj.files[inputIndex];
         const f = rawFile as Record<string, unknown>;
         const originalName = String(f.originalName || f.name || 'document');
         const format = originalName.split('.').pop() || '';
@@ -88,6 +90,7 @@ export async function processExtractionRequest(
             };
           }
           rejectedDocuments.push({
+            inputIndex,
             fileName: originalName,
             format,
             error: `File '${originalName}' exceeds the 5MB single file limit.`,
@@ -109,6 +112,7 @@ export async function processExtractionRequest(
             };
           }
           rejectedDocuments.push({
+            inputIndex,
             fileName: originalName,
             format,
             error: magicCheck.error || 'Unsupported or corrupted file header.',
@@ -117,6 +121,7 @@ export async function processExtractionRequest(
           continue;
         }
 
+        acceptedInputIndices.push(inputIndex);
         files.push({
           name: originalName,
           originalName,
@@ -241,16 +246,23 @@ export async function processExtractionRequest(
     }
 
     const consolidated = await geminiService.consolidateDocuments(passAResults);
-    consolidated.processedDocuments = [
-      ...documentStatuses,
-      ...rejectedDocuments.map((rd) => ({
+    const orderedStatuses: ProcessedDocumentSummary[] = new Array(
+      acceptedInputIndices.length + rejectedDocuments.length
+    );
+    documentStatuses.forEach((docStatus, idx) => {
+      const inputIndex = acceptedInputIndices[idx];
+      orderedStatuses[inputIndex] = docStatus;
+    });
+    rejectedDocuments.forEach((rd) => {
+      orderedStatuses[rd.inputIndex] = {
         fileName: rd.fileName,
         format: rd.format,
-        documentType: 'other' as const,
-        status: 'error' as const,
+        documentType: 'other',
+        status: 'error',
         error: rd.error,
-      })),
-    ];
+      };
+    });
+    consolidated.processedDocuments = orderedStatuses.filter(Boolean);
 
     if (rejectedDocuments.length > 0) {
       rejectedDocuments.forEach((rd) => {
